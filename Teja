@@ -1,0 +1,211 @@
+import tkinter as tk
+from tkinter import messagebox, scrolledtext
+import os
+
+DATA_FILE = 'sports_room_data.txt'
+EQUIPMENT_PAD = 30 # Padding for equipment name
+
+class SportsRoomManagementApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Sports Room Management System")
+        self.root.geometry("900x650") # Adjusted geometry
+        self.root.configure(bg="#2E8B57") # Greenish background
+
+        self.create_widgets()
+        if not os.path.exists(DATA_FILE):
+            open(DATA_FILE, 'w').close()
+
+    def create_widgets(self):
+        tk.Label(self.root, text="Sports Room Management System", bg="#1C5E3D", fg="white", font=("Arial", 22, "bold"), pady=12).pack(fill=tk.X)
+
+        nav_frame = tk.Frame(self.root, bg="#B0E06D", pady=12)
+        nav_frame.pack(pady=20)
+
+        buttons_info = [
+            ("Add New Equipment", self.add_equipment),
+            ("Issue Equipment", self.issue_equipment),
+            ("Return Equipment", self.return_equipment),
+            ("View Available Equipment", self.view_available_equipment),
+            ("Admin View", self.admin_view),
+            ("Erase All Data", self.erase_data)
+        ]
+        for text, command in buttons_info:
+            bg_color = "#8B0000" if "Erase" in text else "#1C5E3D"
+            tk.Button(nav_frame, text=text, bg=bg_color, fg="white", font=("Arial", 10, "bold"), command=command, padx=10, pady=6).pack(side=tk.LEFT, padx=7)
+
+        self.output = scrolledtext.ScrolledText(self.root, wrap=tk.WORD, width=100, height=25, bg="#4CAF50", fg="white", font=("Courier New", 11))
+        self.output.pack(padx=20, pady=15)
+
+    def add_equipment(self):
+        self.clear_output()
+        equipment_id = self.simple_input("Enter New Equipment ID (e.g., BBL001 for Basketball)")
+        if not equipment_id: return
+        name = self.simple_input("Enter Equipment Name (e.g., Basketball)")
+        if not name: return
+        try:
+            quantity = int(self.simple_input("Enter Quantity"))
+            if quantity <= 0:
+                self.output.insert(tk.END, "Quantity must be a positive number.\n")
+                return
+        except (ValueError, TypeError):
+            self.output.insert(tk.END, "Invalid quantity. Please enter a number.\n")
+            return
+
+        try:
+            with open(DATA_FILE, 'a') as f:
+                f.write(f"{equipment_id}\t{name.ljust(EQUIPMENT_PAD)}\t{quantity}\tAvailable\tNone\n")
+            self.output.insert(tk.END, f"Equipment '{name}' (ID: {equipment_id}) with quantity {quantity} added.\n")
+        except IOError:
+            self.output.insert(tk.END, "Error: Cannot write to file.\n")
+
+    def _update_equipment_status(self, equipment_id, new_status, student_id="None"):
+        try:
+            with open(DATA_FILE, 'r') as f:
+                lines = f.readlines()
+            found = False
+            updated_lines = []
+            for line in lines:
+                parts = line.strip().split('\t')
+                current_id, current_name, current_quantity_str, current_status, current_issued_to = parts
+                current_quantity = int(current_quantity_str)
+
+                if current_id == equipment_id:
+                    if new_status == "Issued":
+                        if current_status == "Available" and current_quantity > 0:
+                            current_quantity -= 1
+                            parts[2] = str(current_quantity) # Update quantity
+                            parts[3] = "Issued"
+                            parts[4] = student_id
+                            self.output.insert(tk.END, f"Equipment '{current_name.strip()}' (ID: {equipment_id}) issued to {student_id}. Remaining: {current_quantity}\n")
+                            found = True
+                        elif current_quantity == 0:
+                            self.output.insert(tk.END, f"Equipment '{current_name.strip()}' is out of stock.\n")
+                            found = True
+                        else:
+                            self.output.insert(tk.END, f"Equipment '{current_name.strip()}' cannot be issued. Current status: {current_status}.\n")
+                            found = True
+                    elif new_status == "Available":
+                        # When returning, we increment quantity and change status to Available
+                        current_quantity += 1
+                        parts[2] = str(current_quantity)
+                        parts[3] = "Available" # Assume it's fully returned
+                        parts[4] = "None"
+                        self.output.insert(tk.END, f"Equipment '{current_name.strip()}' (ID: {equipment_id}) returned. Total now: {current_quantity}\n")
+                        found = True
+                    # If an item was issued and is now being returned, the status on the file would reflect "Issued".
+                    # We need to explicitly check if it was issued to *this* student if we want fine-grained control,
+                    # but for simplicity, returning any item with that ID increments its count and makes it available.
+
+                updated_lines.append('\t'.join(parts) + '\n')
+
+            if not found:
+                self.output.insert(tk.END, f"Equipment ID '{equipment_id}' not found.\n")
+            else:
+                with open(DATA_FILE, 'w') as f:
+                    f.writelines(updated_lines)
+        except FileNotFoundError:
+            self.output.insert(tk.END, "Data file not found.\n")
+        except IOError:
+            self.output.insert(tk.END, "Error: File read/write issue.\n")
+        except ValueError as e:
+            self.output.insert(tk.END, f"Data format error: {e}. Check data file integrity.\n")
+
+
+    def issue_equipment(self):
+        self.clear_output()
+        equipment_id = self.simple_input("Enter Equipment ID to Issue")
+        if not equipment_id: return
+        student_id = self.simple_input("Enter Student ID")
+        if not student_id: return
+        self._update_equipment_status(equipment_id, "Issued", student_id)
+
+    def return_equipment(self):
+        self.clear_output()
+        equipment_id = self.simple_input("Enter Equipment ID to Return")
+        if not equipment_id: return
+        self._update_equipment_status(equipment_id, "Available")
+
+    def view_available_equipment(self):
+        self.clear_output()
+        self.output.insert(tk.END, "--- Available Equipment ---\n")
+        self.output.insert(tk.END, f"{'ID':<10}{'Name':<35}{'Quantity':<10}\n{'-'*55}\n")
+        try:
+            with open(DATA_FILE, 'r') as f:
+                found = False
+                for line in f:
+                    parts = line.strip().split('\t')
+                    if len(parts) >= 3: # Ensure enough parts exist
+                        equipment_id, name, quantity_str = parts[0], parts[1], parts[2]
+                        quantity = int(quantity_str)
+                        if quantity > 0: # Only show if quantity is greater than 0
+                            self.output.insert(tk.END, f"{equipment_id:<10}{name:<35}{quantity:<10}\n")
+                            found = True
+                if not found:
+                    self.output.insert(tk.END, "No equipment available.\n")
+        except FileNotFoundError:
+            self.output.insert(tk.END, "Data file not found.\n")
+        except ValueError as e:
+            self.output.insert(tk.END, f"Data format error: {e}. Check data file integrity.\n")
+
+    def admin_view(self):
+        self.clear_output()
+        if self.simple_input("Enter Admin Password") != "sports-admin": # Different admin password
+            self.output.insert(tk.END, "Incorrect password.\n")
+            return
+        self.output.insert(tk.END, "--- All Equipment Records ---\n")
+        self.output.insert(tk.END, f"{'ID':<10}{'Name':<35}{'Quantity':<10}{'Status':<10}{'Issued To':<10}\n{'-'*85}\n")
+        try:
+            with open(DATA_FILE, 'r') as f:
+                if os.path.getsize(DATA_FILE) == 0:
+                    self.output.insert(tk.END, "No data.\n")
+                    return
+                for line in f:
+                    self.output.insert(tk.END, line)
+        except FileNotFoundError:
+            self.output.insert(tk.END, "Data file not found.\n")
+
+    def erase_data(self):
+        self.clear_output()
+        if self.simple_input("Enter Admin Password to Erase Data") != "sports-admin": # Different erase password
+            self.output.insert(tk.END, "Incorrect password.\n")
+            return
+        if messagebox.askyesno("Confirm", "Are you sure you want to erase ALL sports room data? This cannot be undone."):
+            try:
+                open(DATA_FILE, 'w').close()
+                self.output.insert(tk.END, "All sports room data erased.\n")
+            except IOError:
+                self.output.insert(tk.END, "Error: Cannot erase file.\n")
+        else:
+            self.output.insert(tk.END, "Erase cancelled.\n")
+
+    def simple_input(self, prompt):
+        win = tk.Toplevel(self.root)
+        win.title("Input")
+        win.geometry("350x120") # Slightly larger input window
+        win.transient(self.root)
+        win.grab_set()
+
+        tk.Label(win, text=prompt, font=("Arial", 10)).pack(pady=8)
+        entry = tk.Entry(win, width=40, font=("Arial", 10))
+        entry.pack(pady=8)
+        entry.focus_set()
+
+        result = []
+        def submit():
+            result.append(entry.get())
+            win.destroy()
+
+        entry.bind("<Return>", lambda e: submit())
+        tk.Button(win, text="Submit", command=submit, bg="#4CAF50", fg="white", font=("Arial", 9, "bold")).pack(pady=8)
+
+        self.root.wait_window(win)
+        return result[0] if result else None
+
+    def clear_output(self):
+        self.output.delete(1.0, tk.END)
+
+if __name__ == '__main__':
+    root = tk.Tk()
+    app = SportsRoomManagementApp(root)
+    root.mainloop()
